@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import time
 from pathlib import Path
 from typing import Callable, Optional
@@ -10,8 +11,10 @@ from typing import Callable, Optional
 from .host_commands import (
     LiquiGenHostCommandError,
     get_dialog,
+    get_live_node_parameters,
     get_live_state,
     invoke_host_command,
+    list_live_nodes,
     set_live_node_parameter,
 )
 from .project import allowed_roots_from_env
@@ -161,4 +164,136 @@ def export_and_wait(
     raise LiquiGenHostCommandError("export did not finish before timeout_seconds")
 
 
-__all__ = ["export_and_wait", "liquigen_log_path"]
+PREVIEW_FIELDS = (
+    "directory",
+    "image_mode",
+    "first_frame",
+    "unbounded_num_frames",
+    "file_type",
+)
+# Settings of the other export nodes that render_preview points at a throwaway
+# folder for one frame: LiquiGen 1.2 validates every exporter on Export All and
+# its Export Selected / disabled / bypassed flags do not narrow the set.
+SIDE_EXPORT_FIELDS = (
+    "directory",
+    "filename",
+    "first_frame",
+    "num_frames",
+    "unbounded_num_frames",
+)
+
+
+def _field_values(node: object) -> dict[str, object]:
+    context = get_live_node_parameters(node)["context"]
+    fields = context.get("fields", []) if isinstance(context, dict) else []
+    return {f["name"]: f.get("value") for f in fields if isinstance(f, dict) and "name" in f}
+
+
+def _as_text(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (list, tuple)):
+        return ",".join(_as_text(item) for item in value)
+    return "" if value is None else str(value)
+
+
+def render_preview(
+    frame: Optional[int] = None,
+    node: Optional[int] = None,
+    timeout_seconds: float = 300.0,
+) -> dict[str, object]:
+    """Render one frame of the live project to a PNG and return its path.
+
+    Uses an Export Image node (the first one unless ``node`` is given): it is
+    pointed at a fresh preview folder for a single frame. Every other export
+    node is pointed at a throwaway folder for that same frame (LiquiGen 1.2
+    validates all exporters on Export All), and all touched settings are
+    restored afterwards.
+    """
+
+    nodes = list_live_nodes()["context"]
+    entries = nodes.get("nodes", []) if isinstance(nodes, dict) else []
+    exporters = [
+        e for e in entries if isinstance(e, dict) and e.get("struct") == "Node_Export_Image"
+    ]
+    if node is None:
+        if not exporters:
+            raise LiquiGenHostCommandError(
+                "the project has no Export: Image node; add one with edit_live_graph"
+            )
+        node = int(exporters[0]["index"])
+    elif not any(int(e["index"]) == node for e in exporters):
+        raise LiquiGenHostCommandError("node is not an Export: Image node")
+    if frame is None:
+        state = get_live_state()["context"]
+        timeline = state.get("timeline") if isinstance(state, dict) else None
+        frame = int(timeline.get("frame", 0)) if isinstance(timeline, dict) else 0
+    if isinstance(frame, bool) or not isinstance(frame, int) or frame < 0:
+        raise LiquiGenHostCommandError("frame must be a non-negative integer")
+
+    roots = allowed_roots_from_env()
+    if not roots:
+        raise LiquiGenHostCommandError("no allowed root is configured")
+    folder = Path(roots[0]) / ".dcc-mcp-live" / "previews" / time.strftime("%Y%m%d-%H%M%S")
+    folder.mkdir(parents=True, exist_ok=True)
+
+    others = [
+        int(e["index"])
+        for e in entries
+        if isinstance(e, dict)
+        and str(e.get("struct", "")).startswith("Node_Export_")
+        and int(e["index"]) != node
+    ]
+    side_root = folder / "_other_exporters"
+    restore: list[tuple[int, dict[str, object]]] = []
+    try:
+        for other in others:
+            values = _field_values(other)
+            restore.append(
+                (other, {name: values[name] for name in SIDE_EXPORT_FIELDS if name in values})
+            )
+            target = side_root / str(other)
+            target.mkdir(parents=True, exist_ok=True)
+            set_live_node_parameter(other, "directory", target.as_posix())
+            if "filename" in values:
+                set_live_node_parameter(other, "filename", f"preview_side_{other}")
+            if "first_frame" in values:
+                set_live_node_parameter(other, "first_frame", float(frame))
+            for count in ("num_frames", "unbounded_num_frames"):
+                if count in values:
+                    set_live_node_parameter(other, count, 1.0)
+        original = _field_values(node)
+        restore.append(
+            (node, {name: original[name] for name in PREVIEW_FIELDS if name in original})
+        )
+        set_live_node_parameter(node, "image_mode", "Sequence")
+        set_live_node_parameter(node, "file_type", "PNG")
+        set_live_node_parameter(node, "first_frame", float(frame))
+        set_live_node_parameter(node, "unbounded_num_frames", 1.0)
+        result = export_and_wait(node, str(folder), timeout_seconds=timeout_seconds)
+    finally:
+        for index, values in restore:
+            for name, value in values.items():
+                if value is None:
+                    continue
+                try:
+                    set_live_node_parameter(index, name, _as_text(value))
+                except LiquiGenHostCommandError:
+                    pass
+        shutil.rmtree(side_root, ignore_errors=True)
+    images = sorted(folder.rglob("*.png"))
+    if not images:
+        raise LiquiGenHostCommandError("LiquiGen exported no preview image")
+    return {
+        "success": True,
+        "context": {
+            "interface": "liquigen.host.live.preview.v1",
+            "frame": frame,
+            "image": str(images[0]),
+            "images": [str(item) for item in images[:8]],
+            "export": result["context"],
+        },
+    }
+
+
+__all__ = ["export_and_wait", "liquigen_log_path", "render_preview"]

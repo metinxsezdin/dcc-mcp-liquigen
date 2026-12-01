@@ -466,14 +466,22 @@ int wmain(int argc, wchar_t** argv) {
                              arguments.command != CommandId::kReturnToProject;
     if (needs_frame && IsIconic(arguments.hwnd)) {
         ShowWindow(arguments.hwnd, SW_SHOWNOACTIVATE);
+        // With DCC_MCP_LIQUIGEN_OFFSCREEN=1 (set by dcc-mcp-liquigen-watch
+        // --offscreen) the restored window is parked outside every monitor.
+        wchar_t offscreen[8]{};
+        const bool park_offscreen =
+            GetEnvironmentVariableW(L"DCC_MCP_LIQUIGEN_OFFSCREEN", offscreen, ARRAYSIZE(offscreen)) > 0 &&
+            offscreen[0] == L'1';
+        const int park_x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 200;
         SetWindowPos(
             arguments.hwnd,
             HWND_BOTTOM,
+            park_offscreen ? park_x : 0,
             0,
             0,
             0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            (park_offscreen ? 0U : static_cast<UINT>(SWP_NOMOVE)) | SWP_NOSIZE | SWP_NOACTIVATE |
+                SWP_NOOWNERZORDER);
         // Give LiquiGen time to process the restore and render frames again.
         for (int waited = 0; waited < 1500 && IsIconic(arguments.hwnd); waited += 50) {
             Sleep(50);

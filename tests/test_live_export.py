@@ -92,3 +92,55 @@ def test_directory_must_stay_inside_allowed_roots(monkeypatch, tmp_path):
     _install(monkeypatch, tmp_path, tmp_path / "out")
     with pytest.raises(LiquiGenHostCommandError, match="allowed roots"):
         live_export.export_and_wait(9, "C:/Windows/Temp/elsewhere")
+
+
+def test_render_preview_parks_other_exporters_and_restores_everything(monkeypatch, tmp_path):
+    nodes = [
+        {"index": 0, "struct": "Node_Simulation"},
+        {"index": 8, "struct": "Node_Export_Image"},
+        {"index": 15, "struct": "Node_Export_Mesh"},
+    ]
+    fields = {
+        8: {
+            "directory": "",
+            "image_mode": "Video",
+            "first_frame": 0.0,
+            "unbounded_num_frames": 64.0,
+            "file_type": "MP4",
+        },
+        15: {"directory": "", "filename": "", "first_frame": 0.0, "num_frames": 64.0},
+    }
+    calls: list[tuple[int, str, object]] = []
+    monkeypatch.setattr(live_export, "allowed_roots_from_env", lambda: (tmp_path,))
+    monkeypatch.setattr(live_export, "list_live_nodes", lambda: {"context": {"nodes": nodes}})
+    monkeypatch.setattr(
+        live_export,
+        "get_live_node_parameters",
+        lambda node: {
+            "context": {"fields": [{"name": k, "value": v} for k, v in fields[node].items()]}
+        },
+    )
+    monkeypatch.setattr(
+        live_export,
+        "set_live_node_parameter",
+        lambda node, field, value: calls.append((node, field, value)),
+    )
+
+    def fake_export(node, directory, timeout_seconds):
+        assert node == 8
+        side = [c for c in calls if c[0] == 15 and c[1] == "directory"]
+        assert side and Path(side[0][2]).is_dir()
+        assert (15, "num_frames", 1.0) in calls and (15, "first_frame", 40.0) in calls
+        (Path(directory) / "shot_0.png").write_bytes(b"png")
+        return {"success": True, "context": {"seconds": 1.0}}
+
+    monkeypatch.setattr(live_export, "export_and_wait", fake_export)
+
+    result = live_export.render_preview(frame=40)
+
+    image = Path(result["context"]["image"])
+    assert image.name == "shot_0.png" and image.is_file()
+    assert not (image.parent / "_other_exporters").exists()
+    restored = calls[-9:]
+    assert (15, "num_frames", "64.0") in restored and (15, "filename", "") in restored
+    assert (8, "image_mode", "Video") in restored and (8, "file_type", "MP4") in restored

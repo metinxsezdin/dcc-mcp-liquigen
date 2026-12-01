@@ -1164,3 +1164,113 @@ tools:
       idempotent_hint: true
       open_world_hint: false
     tags: [read-only, liquigen, live, diagnostics]
+
+  - name: import_file
+    description: Import a mesh, animated mesh or scene file (OBJ, FBX, Alembic, ...) into the live project as a new Import node, by driving LiquiGen's own import command and filling its file dialog. The file must be inside the allowed roots.
+    source_file: scripts/import_file.py
+    input_schema:
+      type: object
+      properties:
+        path: {type: string, description: Absolute path of the file to import.}
+        timeout_seconds: {type: number, minimum: 5, maximum: 300, default: 30}
+      required: [path]
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 330
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+    tags: [liquigen, live, import]
+
+  - name: new_project
+    description: Start a new project in the running LiquiGen from an installed template or preset (default Default_Medium_Splash; discover_presets lists them) and save it as a new writable project at destination.
+    source_file: scripts/new_project.py
+    input_schema:
+      type: object
+      properties:
+        destination: {type: string, description: New absolute .liquigen path inside the allowed roots.}
+        source: {type: string, default: Default_Medium_Splash, description: Template/preset name or an allowed .liquigen path.}
+        timeout_ms: {type: integer, minimum: 1000, maximum: 60000, default: 30000}
+      required: [destination]
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 75
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+    tags: [liquigen, live, project]
+
+  - name: render_preview
+    description: Render one frame of the live project to a PNG (through an Export: Image node set to a single frame; other export nodes are pointed at a throwaway folder for that frame) and return its path so the result can be looked at. All touched export settings are restored afterwards.
+    source_file: scripts/render_preview.py
+    input_schema:
+      type: object
+      properties:
+        frame: {type: integer, minimum: 0, description: Timeline frame (default the current frame).}
+        node: {type: integer, minimum: 0, description: Export Image node index (default the first one).}
+        timeout_seconds: {type: number, minimum: 10, maximum: 3600, default: 300}
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 3700
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+    tags: [liquigen, live, export, preview]
+
+  - name: show_liquigen_window
+    description: Bring the LiquiGen window back onto the screen (when the watcher keeps it off-screen) so a person can look at it.
+    source_file: scripts/show_liquigen_window.py
+    input_schema:
+      type: object
+      properties: {}
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 10
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+    tags: [liquigen, live, window]

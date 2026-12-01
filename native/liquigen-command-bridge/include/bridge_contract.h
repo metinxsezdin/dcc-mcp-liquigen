@@ -88,6 +88,7 @@ enum class CommandId : std::uint32_t {
     kSeekFrame = 60,  // drive reset/step-once until the timeline reaches a frame
     kSelectNodes = 61,  // replace the graph selection with the given node indices
     kConvertToSubgraph = 62,
+    kImportFile = 63,  // opens LiquiGen's import file dialog (filled by the caller)
 };
 
 enum class BridgeStatus : LONG {
@@ -126,7 +127,8 @@ struct CommandDefinition {
     std::string_view host_name;
 };
 
-inline constexpr std::array<CommandDefinition, 61> kCommands{{
+inline constexpr std::array<CommandDefinition, 62> kCommands{{
+    {CommandId::kImportFile, "import_file", "import-file"},
     {CommandId::kConvertToSubgraph, "convert_to_subgraph", "convert-to-subgraph"},
     {CommandId::kProbe, "probe", ""},
     {CommandId::kSelectNodes, "select_nodes", ""},
@@ -232,7 +234,7 @@ inline constexpr bool UsesGraphDispatch(CommandId id) noexcept {
 // Consumed by the per-frame app callback itself (project file commands).
 inline constexpr bool UsesFrameDispatch(CommandId id) noexcept {
     return id == CommandId::kProjectOpen || id == CommandId::kProjectSave ||
-           id == CommandId::kUndo || id == CommandId::kRedo;
+           id == CommandId::kUndo || id == CommandId::kRedo || id == CommandId::kImportFile;
 }
 
 inline constexpr bool InRange(CommandId id, CommandId first, CommandId last) noexcept {
@@ -312,6 +314,7 @@ inline constexpr bool RequiresConsumerAcknowledgement(CommandId id) noexcept {
         case CommandId::kSeekFrame:
         case CommandId::kSelectNodes:
         case CommandId::kProbe:
+        case CommandId::kImportFile:
             return true;
         default:
             return IsGraphEditCommand(id) || IsExtraMenuCommand(id);

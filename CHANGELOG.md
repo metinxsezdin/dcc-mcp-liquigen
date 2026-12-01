@@ -8,7 +8,8 @@
 * live node parameters: list nodes and subgraphs, read and write parameters by name through Odin RTTI, with vector, enum and keyframe-automation awareness
 * `export_and_wait`, `seek_timeline`, `get_live_state`, `select_live_nodes`, `edit_live_graph`, `save_project_as`, dialog handling and `probe_host` tools
 * 31 more whitelisted host commands (graph editing, undo/redo, viewport, layout, timeline stepping, subgraph conversion)
-* `dcc-mcp-liquigen-watch` keeps the adapter bound across LiquiGen restarts
+* `dcc-mcp-liquigen-watch` keeps the adapter bound across LiquiGen restarts; with `--executable` it launches LiquiGen, relaunches it after a crash and reopens the last project, and `--offscreen` keeps the window rendering off-screen
+* `new_project`, `import_file`, `render_preview` and `show_liquigen_window` tools
 * the command client loads a content-addressed copy of the hook DLL so rebuilds never collide with a pinned module
 * detect the LiquiGen version from the release notes embedded in `LiquiGen.exe`
 

@@ -61,6 +61,15 @@ the timeline, so switch to the viewport tab first. `save_project_as`,
 and message boxes. Parameter, selection and state tools work while LiquiGen is
 minimized; frame-bound commands restore it behind other windows.
 
+`new_project` starts a writable project from an installed template or preset
+(`discover_presets` lists them). `import_file` brings an OBJ/FBX/Alembic file
+in as an Import node through LiquiGen's own import command. `render_preview`
+renders one frame to a PNG and returns its path; read the image to judge the
+result. Run `dcc-mcp-liquigen-watch --executable <LiquiGen.exe> --offscreen`
+so LiquiGen is launched, kept running off-screen, relaunched after a crash
+with the last project reopened, and fatal error boxes are dismissed;
+`show_liquigen_window` brings the window back for a person.
+
 Use typed operations first and project-owned DCC-CUA for UI-only operations.
 Never write projects in place or treat command acknowledgement as proof of a
 completed export. Unsupported host interfaces return a compatibility error.
