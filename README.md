@@ -30,10 +30,18 @@ Re-run the generator after changing the catalog.
 - Apply validated graph transactions to a new project file.
 - Open projects and run bounded playback, save and export commands.
 - Validate VAT, Alembic and image export bundles.
+- Drive a running LiquiGen end to end: read and write live node parameters,
+  edit the graph, scrub the timeline, answer dialogs, import models, start
+  projects from templates and render preview frames, all without anyone
+  touching the LiquiGen window.
 
 Host operations bind to one exact LiquiGen process and window. Graph writes
 preserve the source file and validate the resulting document. Unsupported
 interfaces return a compatibility error; this is not a vendor-supported SDK.
+
+Tested LiquiGen versions: **1.0.5** and **1.2.0**. The native command bridge
+resolves its hook points by byte signature, so `probe_host` reports which
+ones still match after a LiquiGen update.
 
 ## Install and run
 
@@ -61,12 +69,62 @@ dcc-mcp-liquigen-launch --executable <ABSOLUTE-LIQUIGEN-EXE> `
 
 `DCC_MCP_LIQUIGEN_COMMAND_HOOK_DLL` can also select the hook for an attached
 instance. Pass the detected application version with `--version`, or set
-`DCC_MCP_LIQUIGEN_VERSION`. Public packages do not include native bridge binaries;
-see [distribution](docs/distribution.md) for build profiles.
+`DCC_MCP_LIQUIGEN_VERSION` (it is otherwise read from the release notes
+embedded in `LiquiGen.exe`). Public packages do not include native bridge
+binaries; see [distribution](docs/distribution.md) for build profiles and
+[the bridge README](native/liquigen-command-bridge/README.md) for the
+LiquiGen 1.2.0 profile.
 
 Use `dcc-mcp-cli list`, then `search`, `describe` and `call` to discover tools.
 The optional `dcc-mcp-liquigen-menu` command provides an external companion menu
 for a bound instance; it is not a native LiquiGen menu.
+
+### Unattended host (watcher)
+
+`dcc-mcp-liquigen-watch` keeps one MCP endpoint alive across LiquiGen
+restarts:
+
+```powershell
+dcc-mcp-liquigen-watch --port 8765 --allowed-root <ABSOLUTE-WORKSPACE> `
+  --executable <ABSOLUTE-LIQUIGEN-EXE> --offscreen
+```
+
+- `--executable` launches LiquiGen when it is not running and relaunches it
+  after a crash, reopening the last project (`--no-restore-project` turns
+  that off). LiquiGen "Fatal Error" boxes are dismissed automatically.
+- `--offscreen` parks the window outside the visible desktop. LiquiGen draws
+  nothing while minimized, so the window is never minimized; it keeps
+  rendering where no one sees it. `show_liquigen_window` brings it back.
+
+Point an MCP client at `http://127.0.0.1:8765/mcp`.
+
+## Live host tools
+
+| Area | Tools |
+| --- | --- |
+| State | `get_live_state` (playback, layout, timeline, project, export nodes), `probe_host` |
+| Nodes | `list_live_nodes` (with subgraph paths such as `14/1`), `get_live_node_parameters`, `set_live_node_parameter`, `select_live_nodes` |
+| Graph | `edit_live_graph` (validated transaction on a snapshot, then reload), graph commands such as `duplicate_selected`, `undo`, `redo`, `convert_to_subgraph` |
+| Timeline | `play_timeline`, `pause_timeline`, `seek_timeline` |
+| Projects | `new_project` (from an installed template or preset), `open_project_path`, `save_project_as` |
+| Import and export | `import_file` (OBJ, FBX, Alembic, ...), `export_and_wait`, `render_preview` (one frame to PNG) |
+| Dialogs | `get_dialog`, `dismiss_dialog`, `close_native_dialog` |
+| Window | `show_liquigen_window` |
+
+Parameters are addressed by name through LiquiGen's runtime type information:
+vectors take `x,y,z`, enums take member names, and keyframed parameters
+refuse static writes (edit them with `edit_live_graph`). Root-graph parameter
+writes join LiquiGen's undo history.
+
+Known LiquiGen 1.2.0 behaviour the tools work around:
+
+- Delete, duplicate, copy, cut and align ignore a single selected node and act
+  on everything, so the bridge refuses them for one-node selections.
+- Export Selected does nothing and Export All validates every export node,
+  including disabled and bypassed ones. `render_preview` therefore points the
+  other export nodes at a throwaway folder for the preview frame and restores
+  all of their settings afterwards.
+- The Export tab freezes playback; switch to the viewport tab before playing.
 
 ## Examples and development
 
