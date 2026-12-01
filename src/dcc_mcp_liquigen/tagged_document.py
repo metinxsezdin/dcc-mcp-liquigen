@@ -21,9 +21,12 @@ MAX_SCALAR_BYTES = 32 * 1024 * 1024
 
 TAG_NULL = 0x00
 TAG_BOOL = 0x01
-TAG_I8 = 0x02
-TAG_I16 = 0x03
-TAG_I32 = 0x04
+# 0x02..0x04 are boolean vectors (e.g. position_inherit = three axis flags), matching the
+# x2/x3/x4 layout of the integer and float vector tags. They were previously misread as
+# i8/i16/i32, which made every official LiquiGen 1.1+ preset fail to decode.
+TAG_BOOLX2 = 0x02
+TAG_BOOLX3 = 0x03
+TAG_BOOLX4 = 0x04
 TAG_I64 = 0x05
 TAG_I64X2 = 0x06
 TAG_I64X3 = 0x07
@@ -93,12 +96,13 @@ class _Reader:
             if raw not in (0, 1):
                 raise TaggedDocumentError(f"invalid boolean value at byte offset {source_offset}")
             payload = bool(raw)
-        elif tag == TAG_I8:
-            payload = self._unpack("<b")[0]
-        elif tag == TAG_I16:
-            payload = self._unpack("<h")[0]
-        elif tag == TAG_I32:
-            payload = self._unpack("<i")[0]
+        elif tag in (TAG_BOOLX2, TAG_BOOLX3, TAG_BOOLX4):
+            raw_flags = self._take(tag)
+            if any(flag not in (0, 1) for flag in raw_flags):
+                raise TaggedDocumentError(
+                    f"invalid boolean vector value at byte offset {source_offset}"
+                )
+            payload = tuple(bool(flag) for flag in raw_flags)
         elif tag == TAG_I64:
             payload = self._unpack("<q")[0]
         elif tag == TAG_I64X2:
@@ -212,12 +216,11 @@ class _Writer:
                 raise TaggedDocumentError("null value has a non-null payload")
         elif tag == TAG_BOOL:
             self.data.append(1 if bool(payload) else 0)
-        elif tag == TAG_I8:
-            self._pack("<b", payload)
-        elif tag == TAG_I16:
-            self._pack("<h", payload)
-        elif tag == TAG_I32:
-            self._pack("<i", payload)
+        elif tag in (TAG_BOOLX2, TAG_BOOLX3, TAG_BOOLX4):
+            flags = tuple(payload)
+            if len(flags) != tag:
+                raise TaggedDocumentError("boolean vector length does not match its tag")
+            self.data.extend(1 if bool(flag) else 0 for flag in flags)
         elif tag == TAG_I64:
             self._pack("<q", payload)
         elif tag == TAG_I64X2:
