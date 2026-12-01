@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+* support LiquiGen 1.2.0 in the native command bridge (signatures resolved from the 1.2.0 binary, ABI v4)
+* live node parameters: list nodes and subgraphs, read and write parameters by name through Odin RTTI, with vector, enum and keyframe-automation awareness
+* `export_and_wait`, `seek_timeline`, `get_live_state`, `select_live_nodes`, `edit_live_graph`, `save_project_as`, dialog handling and `probe_host` tools
+* 31 more whitelisted host commands (graph editing, undo/redo, viewport, layout, timeline stepping, subgraph conversion)
+* `dcc-mcp-liquigen-watch` keeps the adapter bound across LiquiGen restarts
+* the command client loads a content-addressed copy of the hook DLL so rebuilds never collide with a pinned module
+* detect the LiquiGen version from the release notes embedded in `LiquiGen.exe`
+
+### Bug Fixes
+
+* insert commands immediately before their consumer; LiquiGen 1.2.0 clears the triggered-command set each frame, which made every acknowledgement a false positive
+* confirm `play_timeline` across frames and route timeline commands to the main menu
+* refuse frame-bound work while the window is minimized and restore it unseen instead
+* treat 1.1.0 and 1.2.0 project files as a known application version
+
 ## [0.3.0](https://github.com/dcc-mcp/dcc-mcp-liquigen/compare/v0.2.0...v0.3.0) (2026-10-09)
 
 

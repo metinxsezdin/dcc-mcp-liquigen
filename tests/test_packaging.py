@@ -75,7 +75,7 @@ def test_public_bundle_contains_only_external_adapter_payload(tmp_path: Path):
         assert not any("research-notes" in name for name in names)
         assert manifest["host_match"]["executable_hash_required"] is False
         assert manifest["host_match"]["version_policy"] == "advisory_only"
-        assert manifest["host_match"]["tested_versions"] == ["1.0.5"]
+        assert manifest["host_match"]["tested_versions"] == ["1.0.5", "1.2.0"]
         assert manifest["host_match"]["recommended_version"] == "1.7.1"
         assert manifest["distribution"]["includes_injection_payload"] is False
         assert manifest["distribution"]["includes_liquigen_binaries"] is False

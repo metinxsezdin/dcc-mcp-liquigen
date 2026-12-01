@@ -57,6 +57,34 @@ def test_mesh_export_uses_simulation_mesh_without_obsolete_meshing_node(monkeypa
     assert result["errors"] == []
 
 
+@pytest.mark.parametrize(
+    ("app_version", "warned"),
+    [("1.1.0", False), ("1.2.0", False), ("9.9.9", True)],
+)
+def test_liquigen_1_2_projects_are_a_known_version(monkeypatch, app_version, warned):
+    monkeypatch.setattr(
+        project_module,
+        "inspect_project",
+        lambda *_args, **_kwargs: {
+            "app_id": "liquigen",
+            "app_version": app_version,
+            "node_types": {
+                "Node_Simulation": 1,
+                "Node_Scene": 1,
+                "Node_Export_Image": 1,
+                "Node_Render": 1,
+                "Node_Camera": 1,
+            },
+            "export_tokens": ["Sequence"],
+        },
+    )
+
+    result = validate_project("ignored.liquigen")
+
+    assert result["valid"] is True
+    assert bool(result["warnings"]) is warned
+
+
 def test_project_must_stay_inside_allowed_roots(synthetic_project: Path, tmp_path: Path):
     allowed = tmp_path / "allowed"
     allowed.mkdir()

@@ -20,7 +20,70 @@ struct Arguments {
     CommandId command = CommandId::kInvalid;
     DWORD timeout_ms = 5000;
     std::wstring project_path;
+    std::wstring node_path;  // "i" or "i/j/..." into subgraphs
+    std::wstring field;
+    std::wstring value;
+    bool has_value = false;
 };
+
+// Node selector: digits separated by '/', e.g. "9" or "14/1" (subgraph child).
+bool IsNodePath(std::wstring_view value) noexcept {
+    if (value.empty() || value.size() > 48 || value.front() == L'/' || value.back() == L'/') {
+        return false;
+    }
+    wchar_t previous = L'/';
+    for (const wchar_t character : value) {
+        const bool digit = character >= L'0' && character <= L'9';
+        if (!digit && (character != L'/' || previous == L'/')) {
+            return false;
+        }
+        previous = character;
+    }
+    return true;
+}
+
+bool ToUtf8(const std::wstring& text, std::string* result) noexcept {
+    if (result == nullptr) {
+        return false;
+    }
+    result->clear();
+    if (text.empty()) {
+        return true;
+    }
+    const auto size = WideCharToMultiByte(
+        CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()),
+        nullptr, 0, nullptr, nullptr);
+    if (size <= 0) {
+        return false;
+    }
+    result->resize(static_cast<std::size_t>(size));
+    return WideCharToMultiByte(
+               CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()),
+               result->data(), size, nullptr, nullptr) == size;
+}
+
+// "<node>\x1F<field>\x1F<value>" for parameter commands.
+bool ParameterPayload(const Arguments& arguments, std::string* result) noexcept {
+    std::string field;
+    std::string value;
+    if (!ToUtf8(arguments.field, &field) || !ToUtf8(arguments.value, &value)) {
+        return false;
+    }
+    if (field.find(kFieldSeparator) != std::string::npos ||
+        value.find(kFieldSeparator) != std::string::npos) {
+        return false;
+    }
+    std::string node;
+    if (!ToUtf8(arguments.node_path, &node)) {
+        return false;
+    }
+    *result = node.empty() ? std::string("-1") : node;
+    result->push_back(kFieldSeparator);
+    result->append(field);
+    result->push_back(kFieldSeparator);
+    result->append(value);
+    return result->size() < kMaximumPayloadBytes;
+}
 
 CommandId ParseCommand(std::wstring_view value) noexcept {
     for (const auto& command : kCommands) {
@@ -68,11 +131,26 @@ bool ParseArguments(int argc, wchar_t** argv, Arguments* result) noexcept {
             result->timeout_ms = static_cast<DWORD>(parsed);
         } else if (option == L"--project-path" && !value.empty()) {
             result->project_path = value;
+        } else if (option == L"--node" && IsNodePath(value)) {
+            result->node_path = value;
+        } else if (option == L"--field" && !value.empty()) {
+            result->field = value;
+        } else if (option == L"--value") {
+            result->value = value;
+            result->has_value = true;
         } else {
             return false;
         }
     }
-    const auto requires_path = result->command == CommandId::kProjectOpenPath;
+    const auto requires_path = result->command == CommandId::kProjectOpenPath ||
+                               result->command == CommandId::kSaveProjectAs;
+    if (result->command == CommandId::kSetNodeParameter &&
+        (result->node_path.empty() || result->field.empty() || !result->has_value)) {
+        return false;
+    }
+    if (result->command == CommandId::kGetNodeParameters && result->node_path.empty()) {
+        return false;
+    }
     return result->pid != 0 && result->hwnd != nullptr &&
            result->command != CommandId::kInvalid &&
            requires_path == !result->project_path.empty();
@@ -116,6 +194,85 @@ bool ProjectPathPayload(const std::wstring& path, std::string* result) noexcept 
     }
     result->resize(static_cast<std::size_t>(utf8_size - 1));
     return true;
+}
+
+// save_project_as target: absolute .liquigen path in an existing directory.
+// An existing file is refused so a copy never silently replaces a project.
+bool SaveProjectPayload(const std::wstring& path, std::string* result) noexcept {
+    if (result == nullptr || path.empty()) {
+        return false;
+    }
+    wchar_t resolved[32768]{};
+    const auto length = GetFullPathNameW(path.c_str(), ARRAYSIZE(resolved), resolved, nullptr);
+    if (length == 0 || length >= ARRAYSIZE(resolved)) {
+        return false;
+    }
+    const auto* extension = wcsrchr(resolved, L'.');
+    if (extension == nullptr || _wcsicmp(extension, L".liquigen") != 0 ||
+        GetFileAttributesW(resolved) != INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+    std::wstring directory(resolved);
+    const auto slash = directory.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) {
+        return false;
+    }
+    directory.resize(slash);
+    const auto attributes = GetFileAttributesW(directory.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        return false;
+    }
+    return ToUtf8(std::wstring(resolved), result) && !result->empty() &&
+           result->size() < kMaximumPayloadBytes;
+}
+
+// LiquiGen pins the hook module for its lifetime, which would lock the build
+// output. Load a content-addressed copy instead: rebuilding never collides
+// with a pinned module, and a changed build is picked up without restarting
+// LiquiGen (a different file name is a different module).
+std::wstring ContentAddressedHook(const std::wstring& source) {
+    const auto file = CreateFileW(
+        source.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return source;
+    }
+    std::uint64_t hash = 0xCBF29CE484222325ULL;
+    unsigned char buffer[64 * 1024];
+    bool ok = true;
+    for (;;) {
+        DWORD read = 0;
+        if (ReadFile(file, buffer, sizeof(buffer), &read, nullptr) == FALSE) {
+            ok = false;
+            break;
+        }
+        if (read == 0) {
+            break;
+        }
+        for (DWORD index = 0; index < read; ++index) {
+            hash = (hash ^ buffer[index]) * 0x100000001B3ULL;
+        }
+    }
+    CloseHandle(file);
+    wchar_t local_app_data[MAX_PATH]{};
+    const auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", local_app_data, MAX_PATH);
+    if (!ok || length == 0 || length >= MAX_PATH) {
+        return source;
+    }
+    std::wstring directory = std::wstring(local_app_data) + L"\\dcc-mcp-liquigen";
+    CreateDirectoryW(directory.c_str(), nullptr);
+    directory += L"\\hooks";
+    CreateDirectoryW(directory.c_str(), nullptr);
+    wchar_t name[64]{};
+    swprintf_s(name, L"\\dcc_mcp_liquigen_command_hook-%016llx.dll",
+               static_cast<unsigned long long>(hash));
+    const auto target = directory + name;
+    if (GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES &&
+        !CopyFileW(source.c_str(), target.c_str(), TRUE) &&
+        GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return source;
+    }
+    return target;
 }
 
 std::wstring HookPath() {
@@ -188,12 +345,52 @@ const char* StatusName(BridgeStatus status) noexcept {
             return "internal_error";
         case BridgeStatus::kNotConsumed:
             return "not_consumed";
+        case BridgeStatus::kWindowMinimized:
+            return "window_minimized";
+        case BridgeStatus::kInvalidParameter:
+            return "invalid_parameter";
         case BridgeStatus::kPending:
             return "timeout";
         case BridgeStatus::kEmpty:
             return "empty";
     }
     return "unknown";
+}
+
+struct NativeDialogSearch {
+    DWORD pid;
+    int closed;
+    std::string titles;
+};
+
+BOOL CALLBACK CloseNativeDialog(HWND window, LPARAM parameter) {
+    auto* search = reinterpret_cast<NativeDialogSearch*>(parameter);
+    DWORD owner = 0;
+    GetWindowThreadProcessId(window, &owner);
+    wchar_t class_name[64]{};
+    if (owner != search->pid || !IsWindowVisible(window) ||
+        GetClassNameW(window, class_name, ARRAYSIZE(class_name)) == 0 ||
+        wcscmp(class_name, L"#32770") != 0) {
+        return TRUE;
+    }
+    wchar_t title[256]{};
+    GetWindowTextW(window, title, ARRAYSIZE(title));
+    std::string utf8;
+    ToUtf8(title, &utf8);
+    std::string escaped;
+    for (const char value : utf8) {
+        if (value == '"' || value == '\\') {
+            escaped.push_back('\\');
+        }
+        if (static_cast<unsigned char>(value) >= 0x20) {
+            escaped.push_back(value);
+        }
+    }
+    search->titles += (search->closed == 0 ? "\"" : ",\"") + escaped + "\"";
+    // Same as pressing Cancel: the owner receives a cancelled result.
+    PostMessageW(window, WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED), 0);
+    ++search->closed;
+    return TRUE;
 }
 
 int EmitFailure(const char* error, DWORD win32_error) noexcept {
@@ -218,15 +415,79 @@ int wmain(int argc, wchar_t** argv) {
         !ProjectPathPayload(arguments.project_path, &payload)) {
         return EmitFailure("invalid_project_path", ERROR_INVALID_NAME);
     }
+    if (IsParameterCommand(arguments.command) && !ParameterPayload(arguments, &payload)) {
+        return EmitFailure("invalid_parameter_request", ERROR_INVALID_PARAMETER);
+    }
+    if (arguments.command == CommandId::kSaveProjectAs &&
+        !SaveProjectPayload(arguments.project_path, &payload)) {
+        return EmitFailure("invalid_save_path", ERROR_INVALID_NAME);
+    }
+    // seek_frame: target frame number.
+    if (arguments.command == CommandId::kSeekFrame) {
+        unsigned long long frame = 0;
+        if (!arguments.has_value || !ParseUnsigned(arguments.value, &frame) || frame > 1000000) {
+            return EmitFailure("invalid_frame", ERROR_INVALID_PARAMETER);
+        }
+        payload = std::to_string(frame);
+    }
+    // dismiss_dialog: optional button label to press (empty = just close).
+    if (arguments.command == CommandId::kDismissDialog &&
+        (!ToUtf8(arguments.value, &payload) || payload.size() >= 256)) {
+        return EmitFailure("invalid_button_label", ERROR_INVALID_PARAMETER);
+    }
     DWORD owner_pid = 0;
     const auto thread_id = GetWindowThreadProcessId(arguments.hwnd, &owner_pid);
     if (thread_id == 0 || owner_pid != arguments.pid || !IsLiquiGenProcess(arguments.pid)) {
         return EmitFailure("pid_hwnd_identity_mismatch", ERROR_INVALID_WINDOW_HANDLE);
     }
-    const auto hook_path = HookPath();
-    if (hook_path.empty()) {
+    if (arguments.command == CommandId::kCloseNativeDialog) {
+        NativeDialogSearch search{arguments.pid, 0, {}};
+        EnumWindows(CloseNativeDialog, reinterpret_cast<LPARAM>(&search));
+        std::printf(
+            "{\"success\":%s,\"interface\":\"liquigen.host.command.invoke.v1\","
+            "\"command\":\"close_native_dialog\",\"status\":\"%s\",\"pid\":%lu,"
+            "\"result\":{\"closed\":%d,\"titles\":[%s]}}\n",
+            search.closed > 0 ? "true" : "false",
+            search.closed > 0 ? "consumed" : "not_consumed",
+            static_cast<unsigned long>(arguments.pid),
+            search.closed,
+            search.titles.c_str());
+        return search.closed > 0 ? 0 : 1;
+    }
+    // LiquiGen 1.2.0 does not draw its UI while minimized, so no command can be
+    // consumed; refuse before the hook touches host state.
+    // Parameter and Home-state commands run in the message loop and work while
+    // minimized. Everything else is consumed inside a rendered frame, which
+    // LiquiGen skips while minimized: restore the window in the background
+    // (no activation, bottom of the z-order) so it renders unseen. It is left
+    // restored afterwards; exports keep rendering across several frames.
+    const bool needs_frame = !IsParameterCommand(arguments.command) &&
+                             arguments.command != CommandId::kShowProjectPalette &&
+                             arguments.command != CommandId::kReturnToProject;
+    if (needs_frame && IsIconic(arguments.hwnd)) {
+        ShowWindow(arguments.hwnd, SW_SHOWNOACTIVATE);
+        SetWindowPos(
+            arguments.hwnd,
+            HWND_BOTTOM,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        // Give LiquiGen time to process the restore and render frames again.
+        for (int waited = 0; waited < 1500 && IsIconic(arguments.hwnd); waited += 50) {
+            Sleep(50);
+        }
+        Sleep(300);
+        if (IsIconic(arguments.hwnd)) {
+            return EmitFailure("window_minimized", ERROR_INVALID_WINDOW_HANDLE);
+        }
+    }
+    const auto source_hook_path = HookPath();
+    if (source_hook_path.empty()) {
         return EmitFailure("hook_path_unavailable", GetLastError());
     }
+    const auto hook_path = ContentAddressedHook(source_hook_path);
     const auto hook_module = LoadLibraryW(hook_path.c_str());
     if (hook_module == nullptr) {
         return EmitFailure("hook_load_failed", GetLastError());
@@ -338,6 +599,13 @@ int wmain(int argc, wchar_t** argv) {
                           (!RequiresConsumerAcknowledgement(arguments.command) &&
                            (status == BridgeStatus::kInjected ||
                             status == BridgeStatus::kAlreadyPending));
+    // Parameter commands return a JSON document in the shared payload.
+    std::string response;
+    if (HasJsonResponse(arguments.command) && status != BridgeStatus::kPending &&
+        state->payload_size > 0 && state->payload_size < kSharedPayloadBytes &&
+        state->payload[0] == '{') {
+        response.assign(state->payload.data(), state->payload_size);
+    }
     UnhookWindowsHookEx(hook);
     CloseHandle(event);
     UnmapViewOfFile(state);
@@ -352,7 +620,7 @@ int wmain(int argc, wchar_t** argv) {
         "\"command\":\"%.*s\",\"status\":\"%s\",\"pid\":%lu,"
         "\"hwnd\":%llu,\"ui_thread_id\":%lu,\"graph_attempts\":%lu,"
         "\"graph_item_count\":%lu,\"active_graph_item_count\":%lu,"
-        "\"hash_required\":false}\n",
+        "\"hash_required\":false%s%s}\n",
         accepted ? "true" : "false",
         static_cast<int>(command_name.size()),
         command_name.data(),
@@ -362,6 +630,8 @@ int wmain(int argc, wchar_t** argv) {
         static_cast<unsigned long>(thread_id),
         static_cast<unsigned long>(graph_attempts),
         static_cast<unsigned long>(graph_item_count),
-        static_cast<unsigned long>(active_graph_item_count));
+        static_cast<unsigned long>(active_graph_item_count),
+        response.empty() ? "" : ",\"result\":",
+        response.c_str());
     return accepted ? 0 : 1;
 }

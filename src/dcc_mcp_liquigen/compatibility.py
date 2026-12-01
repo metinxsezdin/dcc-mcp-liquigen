@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .runtime import RuntimeBinding
 
-TESTED_LIQUIGEN_VERSIONS = ("1.0.5",)
+TESTED_LIQUIGEN_VERSIONS = ("1.0.5", "1.2.0")
 RECOMMENDED_LIQUIGEN_VERSION = "1.7.1"
 BASE_INTERFACES = frozenset({"liquigen.window.v1", "liquigen.project.read.v1"})
 

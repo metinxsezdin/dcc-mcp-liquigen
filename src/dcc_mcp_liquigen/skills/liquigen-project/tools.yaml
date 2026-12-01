@@ -77,6 +77,37 @@ tools:
             - reset_graph_zoom
             - center_graph_on_selection
             - open_project_path
+            - select_all
+            - delete_selected
+            - duplicate_selected
+            - auto_arrange
+            - align_top
+            - align_left
+            - align_right
+            - align_bottom
+            - enter_subgraph
+            - go_to_parent_graph
+            - copy_selected
+            - paste_nodes
+            - cut_selected
+            - toggle_selected_nodes
+            - convert_to_subgraph
+            - step_once
+            - reset_camera
+            - randomize_parameters
+            - toggle_path_tracer
+            - toggle_viewport_stats
+            - toggle_viewport_bounding_box
+            - toggle_viewport_shapes
+            - toggle_viewport_simulation
+            - toggle_fullscreen_viewport
+            - toggle_fullscreen_timeline
+            - zoom_in
+            - zoom_out
+            - reset_zoom
+            - switch_tab_to_render
+            - undo
+            - redo
         project_path:
           type: string
           description: Absolute allowed-root .liquigen path required by open_project_path.
@@ -757,3 +788,379 @@ tools:
           asset_name: LiquiGen_BallDropSplash
           frame_count: 64
         note: Stage the installed official ball-drop splash preset for a canonical Unreal VAT export.
+
+  - name: list_live_nodes
+    description: List the nodes of the project open in the running LiquiGen (index, type, label, struct) straight from host memory. Works while minimized.
+    source_file: scripts/list_live_nodes.py
+    input_schema:
+      type: object
+      properties:
+        subgraph: {oneOf: [{type: integer, minimum: 0}, {type: string, pattern: "^\\d{1,6}(/\\d{1,6}){0,7}$"}], description: "Path of a subgraph node (its path field) to list its inner graph; omit for the root graph."}
+        timeout_ms: {type: integer, minimum: 100, maximum: 60000, default: 8000}
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 20
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+    tags: [read-only, liquigen, live, parameters]
+
+  - name: get_live_node_parameters
+    description: Read every editable parameter (bool, int, float, string, enum; nested fields as dotted paths) of one live node by its list_live_nodes index. Works while minimized.
+    source_file: scripts/get_live_node_parameters.py
+    input_schema:
+      type: object
+      properties:
+        node: {oneOf: [{type: integer, minimum: 0}, {type: string, pattern: "^\\d{1,6}(/\\d{1,6}){0,7}$"}], description: "Node index from list_live_nodes, or a subgraph path such as 14/1 (its path field)."}
+        timeout_ms: {type: integer, minimum: 100, maximum: 60000, default: 8000}
+      required: [node]
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 20
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+    tags: [read-only, liquigen, live, parameters]
+
+  - name: set_live_node_parameter
+    description: Set one parameter of a live node in the running LiquiGen. Strings are assigned through LiquiGen's own clone/free helper; enums accept member names. Engine internals (node.id, ...) are refused. No undo entry is created. Works while minimized.
+    source_file: scripts/set_live_node_parameter.py
+    input_schema:
+      type: object
+      properties:
+        node: {oneOf: [{type: integer, minimum: 0}, {type: string, pattern: "^\\d{1,6}(/\\d{1,6}){0,7}$"}], description: "Node index from list_live_nodes, or a subgraph path such as 14/1 (its path field)."}
+        field: {type: string, description: Parameter path from get_live_node_parameters, e.g. directory or render.common.exposure.}
+        value:
+          description: New value; booleans true/false, numbers, enum member names, or text.
+          type: [string, number, integer, boolean]
+        timeout_ms: {type: integer, minimum: 100, maximum: 60000, default: 8000}
+      required: [node, field, value]
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 20
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+    tags: [liquigen, live, parameters]
+    call_examples:
+      - arguments: {node: 9, field: directory, value: "C:/workspace/exports/shot01"}
+        note: Point an Export Image node at an output directory before export_all.
+      - arguments: {node: 9, field: image_mode, value: Flipbook}
+        note: Switch an enum parameter by member name.
+
+  - name: save_project_as
+    description: Save the open LiquiGen project to a new allowed-root .liquigen path without a file dialog (same as Save Copy / Save As); clears read-only so later project_save writes there.
+    source_file: scripts/save_project_as.py
+    input_schema:
+      type: object
+      properties:
+        path: {type: string, description: New absolute .liquigen path inside the allowed roots; must not exist yet.}
+        timeout_ms: {type: integer, minimum: 100, maximum: 60000, default: 30000}
+      required: [path]
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 45
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+    tags: [liquigen, live, project]
+
+  - name: get_dialog
+    description: Report LiquiGen's in-app message box (read-only warnings, export errors, ...) with its open flag, title, message and buttons.
+    source_file: scripts/get_dialog.py
+    input_schema:
+      type: object
+      properties:
+        timeout_ms: {type: integer, minimum: 100, maximum: 60000, default: 8000}
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 20
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+    tags: [read-only, liquigen, live, dialog]
+
+  - name: dismiss_dialog
+    description: Close LiquiGen's in-app message box. With button, press that button exactly like a click (its callback runs); without, just close it.
+    source_file: scripts/dismiss_dialog.py
+    input_schema:
+      type: object
+      properties:
+        button: {type: string, default: "", description: Button label from get_dialog, e.g. Dismiss. Empty closes without pressing.}
+        timeout_ms: {type: integer, minimum: 100, maximum: 60000, default: 8000}
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 20
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+    tags: [liquigen, live, dialog]
+
+  - name: close_native_dialog
+    description: Cancel Windows dialogs (open/save file pickers) owned by the LiquiGen process, e.g. after project_open.
+    source_file: scripts/close_native_dialog.py
+    input_schema:
+      type: object
+      properties: {}
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 10
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+    tags: [liquigen, live, dialog]
+
+  - name: get_live_state
+    description: One-call snapshot of the running LiquiGen (playing, layout, Home screen, project path and read-only flag, node count, export nodes with progress and directory). Read-only; works while minimized.
+    source_file: scripts/get_live_state.py
+    input_schema:
+      type: object
+      properties:
+        timeout_ms: {type: integer, minimum: 100, maximum: 60000, default: 8000}
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 20
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+    tags: [read-only, liquigen, live]
+
+  - name: edit_live_graph
+    description: Edit the graph of the project open in LiquiGen (create/clone/delete nodes, set parameters and keyframes, connect/disconnect, groups, notes, settings) and reload it. Saves a snapshot of the live project, applies the operations with the validated apply_graph_transaction engine, and loads the result through LiquiGen's native loader. Node selectors are the integer node ids from inspect_project_graph or live node.id values.
+    source_file: scripts/edit_live_graph.py
+    input_schema:
+      type: object
+      properties:
+        operations:
+          type: array
+          minItems: 1
+          maxItems: 256
+          description: Same operation objects as apply_graph_transaction (op = create_node, clone_node, delete_node, set_parameter, add_parameter, set_keyframes, clear_keyframes, set_node_state, connect, disconnect, create_group, update_group, delete_group, create_note, update_note, delete_note, set_project_setting, set_current_camera).
+          items: {type: object}
+        timeout_ms: {type: integer, minimum: 1000, maximum: 60000, default: 30000}
+      required: [operations]
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 120
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+    tags: [liquigen, live, graph]
+    call_examples:
+      - arguments:
+          operations:
+            - {op: set_parameter, node: 2204386415736451133, name: directory, value: "C:/workspace/exports/shot01"}
+        note: Change a parameter through the transaction engine and reload the live project.
+
+  - name: export_and_wait
+    description: Run LiquiGen's Export All on the live project and wait until it finishes (LiquiGen's own "Export took" log line plus settled files). Optionally points an export node at a new allowed-root directory first. Fails with the dialog text if LiquiGen shows an export error.
+    source_file: scripts/export_and_wait.py
+    input_schema:
+      type: object
+      properties:
+        node: {type: integer, minimum: 0, description: Export node index from list_live_nodes; give together with directory.}
+        directory: {type: string, description: Absolute allowed-root output directory (created if missing).}
+        timeout_seconds: {type: number, minimum: 5, maximum: 3600, default: 600}
+        stable_seconds: {type: number, minimum: 0.5, maximum: 60, default: 3}
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 3700
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+    tags: [liquigen, live, export]
+    call_examples:
+      - arguments: {node: 9, directory: "C:/workspace/exports/shot01"}
+        note: Export the live project's image sequence into a new folder and wait for completion.
+
+  - name: seek_timeline
+    description: Move the live LiquiGen timeline to an exact frame using its own reset/step-once commands, verified against the host's timeline time. Selects the Viewport tab first because the Export tab freezes the timeline. Frames beyond the cached simulation are simulated on the way.
+    source_file: scripts/seek_timeline.py
+    input_schema:
+      type: object
+      properties:
+        frame: {type: integer, minimum: 0, maximum: 1000000}
+        ensure_viewport: {type: boolean, default: true}
+        timeout_ms: {type: integer, minimum: 1000, maximum: 60000, default: 60000}
+      required: [frame]
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 75
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+    tags: [liquigen, live, timeline]
+
+  - name: select_live_nodes
+    description: Replace the node-graph selection in the running LiquiGen with the given root-graph node indices (empty array clears it), using LiquiGen's own selection routine. Works while minimized. LiquiGen's delete/duplicate/copy/cut/align commands ignore single-node selections; the bridge refuses those.
+    source_file: scripts/select_live_nodes.py
+    input_schema:
+      type: object
+      properties:
+        nodes: {type: array, items: {type: integer, minimum: 0}, maxItems: 256, default: []}
+        timeout_ms: {type: integer, minimum: 100, maximum: 60000, default: 8000}
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 20
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+    tags: [liquigen, live, graph]
+
+  - name: probe_host
+    description: Read-only self-test of the live bridge against the running LiquiGen build. Reports every signature, memory slot and command literal it depends on, so a LiquiGen update shows exactly what moved.
+    source_file: scripts/probe_host.py
+    input_schema:
+      type: object
+      properties:
+        timeout_ms: {type: integer, minimum: 100, maximum: 60000, default: 8000}
+      additionalProperties: false
+    output_schema:
+      type: object
+      properties:
+        success: {type: boolean}
+        context: {type: object}
+      required: [success, context]
+    execution: sync
+    job_strategy: monolithic
+    affinity: any
+    enforce_thread_affinity: true
+    timeout_hint_secs: 20
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+    tags: [read-only, liquigen, live, diagnostics]

@@ -17,6 +17,7 @@ using liquigen::command_bridge::CommandId;
 using liquigen::command_bridge::CommandName;
 using liquigen::command_bridge::HostCommandName;
 using liquigen::command_bridge::UsesGraphDispatch;
+using liquigen::command_bridge::UsesMenuDispatch;
 using liquigen::command_bridge::RequiresConsumerAcknowledgement;
 using liquigen::command_bridge::ShouldCompleteGraphDispatch;
 
@@ -33,6 +34,52 @@ bool Check(bool condition, const char* message) {
         std::cerr << message << '\n';
     }
     return condition;
+}
+
+// Every command has a unique id and semantic name, and each one that names
+// a host command is routed to exactly one consumer.
+bool CommandTableIsConsistent() {
+    using namespace liquigen::command_bridge;
+    for (std::size_t a = 0; a < kCommands.size(); ++a) {
+        for (std::size_t b = a + 1; b < kCommands.size(); ++b) {
+            if (kCommands[a].id == kCommands[b].id ||
+                kCommands[a].semantic_name == kCommands[b].semantic_name) {
+                std::cerr << "duplicate command: " << kCommands[a].semantic_name << '\n';
+                return false;
+            }
+        }
+        const auto id = kCommands[a].id;
+        const int routes = (UsesGraphDispatch(id) ? 1 : 0) + (UsesMenuDispatch(id) ? 1 : 0) +
+                           (UsesFrameDispatch(id) ? 1 : 0);
+        if (routes > 1) {
+            std::cerr << "command routed twice: " << kCommands[a].semantic_name << '\n';
+            return false;
+        }
+    }
+    return true;
+}
+
+bool RoutingMatchesLiquiGen12() {
+    using namespace liquigen::command_bridge;
+    return Check(IsGraphEditCommand(CommandId::kDuplicateSelected) &&
+                     UsesGraphDispatch(CommandId::kDuplicateSelected),
+                 "graph edit commands use the focused graph path") &&
+           Check(!IsGraphEditCommand(CommandId::kToggleSelectedNodes) &&
+                     UsesGraphDispatch(CommandId::kToggleSelectedNodes),
+                 "toggle_selected_nodes uses the regular graph path") &&
+           Check(UsesGraphDispatch(CommandId::kConvertToSubgraph) &&
+                     IsGraphEditCommand(CommandId::kConvertToSubgraph),
+                 "convert_to_subgraph is a graph edit command") &&
+           Check(UsesMenuDispatch(CommandId::kSeekFrame) && UsesMenuDispatch(CommandId::kStepOnce),
+                 "timeline stepping is consumed by the main menu") &&
+           Check(UsesFrameDispatch(CommandId::kUndo) && UsesFrameDispatch(CommandId::kRedo),
+                 "undo/redo are consumed by the frame callback") &&
+           Check(IsParameterCommand(CommandId::kSelectNodes) &&
+                     IsParameterCommand(CommandId::kProbe) &&
+                     !IsParameterCommand(CommandId::kExportAll),
+                 "message-loop commands need no rendered frame") &&
+           Check(HasJsonResponse(CommandId::kGetDialog) && !HasJsonResponse(CommandId::kUndo),
+                 "only data commands return JSON");
 }
 
 }  // namespace
@@ -81,16 +128,20 @@ int main() {
             ShouldCompleteGraphDispatch(CommandId::kResetGraphZoom, true, 0),
             "ordinary graph commands may complete on an empty graph") ||
         !Check(
-            UsesGraphDispatch(CommandId::kPlayTimeline),
-            "timeline playback must remain graph-consumer acknowledged") ||
+            UsesMenuDispatch(CommandId::kPlayTimeline) &&
+                !UsesGraphDispatch(CommandId::kPlayTimeline),
+            "timeline playback is consumed by the 1.2.0 main menu") ||
         !Check(
             HostCommandName(CommandId::kResetSimulation) == "hard-reset" &&
-                UsesGraphDispatch(CommandId::kResetSimulation),
+                UsesMenuDispatch(CommandId::kResetSimulation),
             "simulation-reset semantic command mapping changed") ||
         !Check(
             HostCommandName(CommandId::kResetTimeline) == "reset" &&
-                UsesGraphDispatch(CommandId::kResetTimeline),
+                UsesMenuDispatch(CommandId::kResetTimeline),
             "timeline-reset semantic command mapping changed") ||
+        !Check(
+            !UsesMenuDispatch(CommandId::kExportAll),
+            "export-all must not be routed through the main menu") ||
         !Check(
             HostCommandName(CommandId::kToggleFullscreenGraph) == "toggle-fullscreen-graph",
             "graph-view semantic command mapping changed") ||
@@ -104,7 +155,9 @@ int main() {
         !Check(
             CommandName(CommandId::kReturnToProject) == "return_to_project" &&
                 HostCommandName(CommandId::kReturnToProject).empty(),
-            "return-to-project state command mapping changed")) {
+            "return-to-project state command mapping changed") ||
+        !Check(CommandTableIsConsistent(), "command table is inconsistent") ||
+        !RoutingMatchesLiquiGen12()) {
         return 1;
     }
     return 0;

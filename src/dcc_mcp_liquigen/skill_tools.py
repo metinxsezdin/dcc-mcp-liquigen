@@ -198,8 +198,67 @@ def prepare_unreal_water_project(
     )
 
 
+LIVE_WORKSPACE_NAME = ".dcc-mcp-live"
+
+
+def edit_live_graph(
+    operations: list[dict[str, object]],
+    timeout_ms: int = 30000,
+) -> dict[str, object]:
+    """Edit the graph of the project open in LiquiGen and reload it.
+
+    The live project (including unsaved changes) is saved to a snapshot in the
+    first allowed root, the transaction is applied to a new file with the
+    validated project-graph engine, and LiquiGen loads that file through its
+    native loader. LiquiGen's open project becomes the edited file.
+    """
+
+    import time
+    import uuid
+    from pathlib import Path
+
+    from .host_commands import (
+        LiquiGenHostCommandError,
+        get_live_state,
+        list_live_nodes,
+        save_project_as,
+    )
+
+    roots = allowed_roots_from_env()
+    if not roots:
+        raise LiquiGenHostCommandError("no allowed root is configured")
+    workspace = Path(roots[0]) / LIVE_WORKSPACE_NAME
+    workspace.mkdir(parents=True, exist_ok=True)
+    state = get_live_state()["context"]
+    project = state.get("project") if isinstance(state, dict) else None
+    previous = project.get("path") if isinstance(project, dict) else None
+    stem = Path(str(previous or "project")).stem.split("-live-")[0] or "project"
+    tag = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    snapshot = workspace / f"{stem}-live-{tag}-snapshot.liquigen"
+    edited = workspace / f"{stem}-live-{tag}.liquigen"
+    save_project_as(str(snapshot), timeout_ms=timeout_ms)
+    transaction = apply_graph_transaction(str(snapshot), str(edited), operations)
+    load = invoke_host_command("open_project_path", timeout_ms=timeout_ms, project_path=str(edited))
+    if load.get("status") != "consumed":
+        raise LiquiGenHostCommandError("LiquiGen did not load the edited project")
+    nodes = list_live_nodes()["context"]
+    return {
+        "success": True,
+        "context": {
+            "interface": "liquigen.host.live.graph_edit.v1",
+            "previous_project": previous,
+            "snapshot": str(snapshot),
+            "project": str(edited),
+            "transaction": transaction,
+            "live_node_count": nodes.get("count") if isinstance(nodes, dict) else None,
+            "completion_boundary": "edited project validated and loaded by LiquiGen",
+        },
+    }
+
+
 __all__ = [
     "apply_graph_transaction",
+    "edit_live_graph",
     "compile_liquid_chain_burst",
     "create_liquid_chain_burst_project",
     "discover_presets",

@@ -135,7 +135,29 @@ def detect_version(executable: Path, explicit: Optional[str] = None) -> str:
     match = re.search(r"(?i)[\\/]liquigen[\\/](\d+\.\d+\.\d+)(?:[\\/]|$)", str(executable))
     if match:
         return match.group(1)
-    return "unknown"
+    return embedded_release_version(executable) or "unknown"
+
+
+# LiquiGen.exe has no version resource, but embeds its release notes newest
+# first ("# 1.2.0\n\n## New Additions ...").
+_RELEASE_NOTES_HEADING = re.compile(rb"# (\d+\.\d+\.\d+)\n\n## ")
+_embedded_versions: dict[tuple[str, int], str] = {}
+
+
+def embedded_release_version(executable: Path) -> str:
+    """Return the newest release-notes version embedded in LiquiGen.exe, or ""."""
+
+    try:
+        path = Path(executable)
+        if path.name.casefold() != "liquigen.exe" or not path.is_file():
+            return ""
+        key = (str(path.resolve()), path.stat().st_mtime_ns)
+        if key not in _embedded_versions:
+            found = _RELEASE_NOTES_HEADING.search(path.read_bytes())
+            _embedded_versions[key] = found.group(1).decode("ascii") if found else ""
+        return _embedded_versions[key]
+    except OSError:
+        return ""
 
 
 def bind_runtime(

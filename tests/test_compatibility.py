@@ -55,5 +55,5 @@ def test_current_liquigen_release_is_advisory_until_live_acceptance():
 
     assert report["compatible"] is True
     assert report["status"] == "compatible_untested"
-    assert report["version"]["tested_versions"] == ["1.0.5"]
+    assert report["version"]["tested_versions"] == ["1.0.5", "1.2.0"]
     assert report["recommendation"]["liquigen_version"] == "1.7.1"

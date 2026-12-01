@@ -12,6 +12,9 @@ from typing import Optional, Sequence
 MAX_PROJECT_BYTES = 64 * 1024 * 1024
 MAX_PRESETS = 500
 _PROJECT_SUFFIX = ".liquigen"
+# app_version values written by LiquiGen builds this adapter understands
+# (1.1.0 is the version stamped into the official 1.2.0 presets).
+KNOWN_PROJECT_APP_VERSIONS = frozenset({None, "1.0.0", "1.0.5", "1.1.0", "1.2.0", "1.7.1"})
 _NODE_PATTERN = re.compile(rb"Node_[A-Za-z0-9_]+")
 _KNOWN_EXPORT_TOKENS = (
     "Flipbook",
@@ -182,7 +185,7 @@ def validate_project(
         )
         if not ue_ready:
             errors.append("no recognized Unreal-compatible export mode is selected")
-    if info["app_version"] not in {None, "1.0.0", "1.0.5", "1.7.1"}:
+    if info["app_version"] not in KNOWN_PROJECT_APP_VERSIONS:
         warnings.append("project application version differs from the known LiquiGen family")
     return {**info, "valid": not errors, "errors": errors, "warnings": warnings}
 
